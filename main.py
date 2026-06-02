@@ -1,127 +1,120 @@
 # elderly_hiderman.py
-import asyncio
+import logging
 import random
 import string
-from aiogram import Bot, Dispatcher, types
-from aiogram.filters import Command
-from aiogram.types import ReplyKeyboardMarkup, KeyboardButton, InlineKeyboardMarkup, InlineKeyboardButton
-from aiogram.fsm.storage.memory import MemoryStorage
-from aiogram.fsm.context import FSMContext
-from aiogram.fsm.state import State, StatesGroup
+from telegram import ReplyKeyboardMarkup, InlineKeyboardButton, InlineKeyboardMarkup
+from telegram.ext import Updater, CommandHandler, CallbackQueryHandler, MessageHandler, Filters, ConversationHandler
 
-# ===== КОНФИГ =====
-BOT_TOKEN = "8902723565:AAHoxVpPtcpawp1BSMfiGzRnsmpQp69PjKY"  # Замените на токен вашего бота
-ADMIN_ID = "6383778253"          # Админ получает заказы в этом юзернейме (или можно числовой ID)
-# =================
+TOKEN = "8902723565:AAHoxVpPtcpawp1BSMfiGzRnsmpQp69PjKY"
+ADMIN_ID = "vibemetaxyz"  # или можно заменить на 6383778253 (числовой ID)
 
-bot = Bot(token=BOT_TOKEN)
-storage = MemoryStorage()
-dp = Dispatcher(storage=storage)
-
-# Список городов РФ (для примера, можно расширить до всех населённых пунктов)
+# Города РФ + пункт "Свой город"
 CITIES = [
-    "Москва", "Санкт-Петербург", "Новосибирск", "Екатеринбург", "Казань", "Нижний Новгород",
-    "Челябинск", "Омск", "Самара", "Ростов-на-Дону", "Уфа", "Красноярск", "Пермь", "Воронеж",
-    "Волгоград", "Краснодар", "Саратов", "Тюмень", "Тольятти", "Ижевск", "Барнаул", "Ульяновск",
-    "Иркутск", "Хабаровск", "Ярославль", "Владивосток", "Махачкала", "Томск", "Оренбург",
-    "Кемерово", "Новокузнецк", "Рязань", "Астрахань", "Набережные Челны", "Пенза", "Липецк",
-    "Киров", "Тула", "Чебоксары", "Калининград", "Курск", "Улан-Удэ", "Ставрополь", "Магнитогорск",
-    "Сочи", "Белгород", "Нижний Тагил", "Владимир", "Архангельск", "Чита", "Смоленск", "Севастополь",
-    "Волжский", "Саранск", "Якутск", "Грозный", "Тамбов", "Стерлитамак", "Петрозаводск", "Кострома",
-    "Новороссийск", "Йошкар-Ола", "Братск", "Дзержинск", "Шахты", "Орёл", "Энгельс", "Бийск",
-    "Нижневартовск", "Псков", "Мурманск", "Балашиха", "Химки", "Подольск", "Великий Новгород",
-    "Королёв", "Сургут", "Мытищи", "Люберцы", "Калуга", "Нальчик", "Таганрог", "Петропавловск-Камчатский",
-    "Комсомольск-на-Амуре", "Череповец", "Вологда", "Владикавказ", "Йошкар-Ола", "Сыктывкар",
-    "Курган", "Магнитогорск", "Брянск", "Иваново", "Коломна", "Новочебоксарск", "Серпухов",
-    "Одинцово", "Зеленоград", "Салават", "Каменск-Уральский", "Новошахтинск", "Елец", "Миасс",
-    "Пятигорск", "Кисловодск", "Копейск", "Новочеркасск", "Красногорск", "Железнодорожный", "Реутов"
+    "Москва", "Санкт-Петербург", "Новосибирск", "Екатеринбург", "Казань",
+    "Нижний Новгород", "Челябинск", "Омск", "Самара", "Ростов-на-Дону",
+    "Уфа", "Красноярск", "Пермь", "Воронеж", "Волгоград",
+    "Свой вариант ✏️"  # после Казани появляется возможность вписать любое место
 ]
 
-class OrderForm(StatesGroup):
-    waiting_city = State()
-    waiting_product = State()
+WAIT_CITY, WAIT_PRODUCT, WAIT_CUSTOM_CITY = range(3)
 
-def get_city_keyboard():
-    # Разбиваем на несколько строк
-    buttons = [[KeyboardButton(text=city) for city in CITIES[i:i+3]] for i in range(0, len(CITIES), 3)]
-    return ReplyKeyboardMarkup(keyboard=buttons, resize_keyboard=True)
+def start(update, context):
+    # Разбиваем клавиатуру по 2 кнопки в ряд
+    keyboard = [CITIES[i:i+2] for i in range(0, len(CITIES), 2)]
+    reply_markup = ReplyKeyboardMarkup(keyboard, resize_keyboard=True)
+    update.message.reply_text("🏚️ Пожилой Кладмен.\nВыберите ваш город/посёлок/деревню:", reply_markup=reply_markup)
+    return WAIT_CITY
 
-def get_product_keyboard():
-    keyboard = InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="🧊 меф 0.5г - 800₽", callback_data="mef_0.5")],
-        [InlineKeyboardButton(text="🧊 меф 1г - 1200₽", callback_data="mef_1")],
-        [InlineKeyboardButton(text="🧊 меф 2г - 1800₽", callback_data="mef_2")]
+def city_handler(update, context):
+    city = update.message.text
+    if city == "Свой вариант ✏️":
+        update.message.reply_text("Введите название вашего населённого пункта вручную:")
+        return WAIT_CUSTOM_CITY
+    else:
+        context.user_data['city'] = city
+        return show_products(update, context)
+
+def custom_city_handler(update, context):
+    custom_city = update.message.text.strip()
+    if len(custom_city) < 2:
+        update.message.reply_text("Слишком короткое название. Попробуйте ещё раз:")
+        return WAIT_CUSTOM_CITY
+    context.user_data['city'] = custom_city
+    return show_products(update, context)
+
+def show_products(update, context):
+    query = update.callback_query
+    if query:
+        query.answer()
+        message = query.message
+        user_id = query.from_user.id
+    else:
+        message = update.message
+        user_id = update.message.from_user.id
+
+    keyboard = InlineKeyboardMarkup([
+        [InlineKeyboardButton("🧊 меф 0.5г - 800₽", callback_data='mef_0.5')],
+        [InlineKeyboardButton("🧊 меф 1г - 1200₽", callback_data='mef_1')],
+        [InlineKeyboardButton("🧊 меф 2г - 1800₽", callback_data='mef_2')]
     ])
-    return keyboard
+    message.reply_text("✅ Найдено 8000 кладов по вашему запросу!\nВыберите позицию:", reply_markup=keyboard)
+    return WAIT_PRODUCT
 
-async def send_order_to_admin(user_id, user_name, city, product_name, price, order_code):
-    # Отправка админу @vibemetaxyz (через юзернейм, но бот должен уметь слать по юзернейму)
-    try:
-        admin_user = await bot.get_chat(ADMIN_ID)  # ADMIN_ID = "vibemetaxyz"
-        text = (f"📦 НОВЫЙ ЗАКАЗ\n"
-                f"👤 Пользователь: {user_name} (ID: {user_id})\n"
-                f"📍 Город: {city}\n"
-                f"📦 Товар: {product_name}\n"
-                f"💰 Цена: {price}₽\n"
-                f"🎫 Код заказа: {order_code}\n"
-                f"Статус: ожидает подтверждения")
-        await bot.send_message(admin_user.id, text)
-    except Exception as e:
-        # Если юзернейм не работает, можно заменить на числовой ID админа
-        print(f"Не удалось отправить админу: {e}")
-
-@dp.message(Command("start"))
-async def cmd_start(message: types.Message, state: FSMContext):
-    await message.answer("🏚️ Приветствую, кладоискатель!\nВыберите ваш город/посёлок/деревню в РФ:", reply_markup=get_city_keyboard())
-    await state.set_state(OrderForm.waiting_city)
-
-@dp.message(OrderForm.waiting_city)
-async def process_city(message: types.Message, state: FSMContext):
-    city = message.text.strip()
-    if city not in CITIES:
-        # Если города нет в списке, но всё равно примем
-        await state.update_data(city=city)
+def product_handler(update, context):
+    query = update.callback_query
+    query.answer()
+    data = query.data
+    city = context.user_data.get('city', 'Не указан')
+    user = query.from_user
+    if data == 'mef_0.5':
+        name, price = "меф 0.5 грамма", "800"
+    elif data == 'mef_1':
+        name, price = "меф 1 грамм", "1200"
     else:
-        await state.update_data(city=city)
-    await message.answer(f"✅ Найдено 8000 кладов по вашему запросу!\n\nВыберите позицию:", reply_markup=get_product_keyboard())
-    await state.set_state(OrderForm.waiting_product)
-
-@dp.callback_query(OrderForm.waiting_product)
-async def process_product(callback: types.CallbackQuery, state: FSMContext):
-    data = await state.get_data()
-    city = data.get("city")
-    user_id = callback.from_user.id
-    user_name = callback.from_user.full_name
-
-    if callback.data == "mef_0.5":
-        product = "меф 0.5 грамма"
-        price = "800"
-    elif callback.data == "mef_1":
-        product = "меф 1 грамм"
-        price = "1200"
-    elif callback.data == "mef_2":
-        product = "меф 2 грамма"
-        price = "1800"
-    else:
-        await callback.answer("Ошибка")
-        return
-
-    # Генерация случайного кода заказа
+        name, price = "меф 2 грамма", "1800"
     order_code = ''.join(random.choices(string.ascii_uppercase + string.digits, k=6))
-
-    await callback.message.answer(f"⏳ Заказ создается, ждите...")
-    await asyncio.sleep(2)  # фейковая задержка
-    await callback.message.answer(f"✅ Заказ создан!\n🎫 Ваш код заказа: `{order_code}`", parse_mode="Markdown")
-    await callback.message.answer(f"📞 Для получения клада напишите этот код админу:\n@vibemetaxyz\n\nУкажите код: `{order_code}`", parse_mode="Markdown")
-
+    # Фейковая задержка
+    query.edit_message_text(text="⏳ Заказ создаётся, ждите...")
+    # Отправляем сообщение о создании
+    context.bot.send_message(chat_id=user.id, text=f"✅ Заказ создан!\n🎫 Ваш код заказа: `{order_code}`", parse_mode='Markdown')
+    context.bot.send_message(chat_id=user.id, text=f"📞 Для получения клада напишите этот код админу:\n@vibemetaxyz\n\nУкажите код: `{order_code}`", parse_mode='Markdown')
     # Отправка админу
-    await send_order_to_admin(user_id, user_name, city, product, price, order_code)
+    try:
+        admin = context.bot.get_chat(ADMIN_ID)  # можно заменить на числовой ID 6383778253
+        admin_text = (f"📦 НОВЫЙ ЗАКАЗ\n"
+                      f"👤 Пользователь: {user.full_name} (@{user.username or 'нет'}) ID: {user.id}\n"
+                      f"📍 Город: {city}\n"
+                      f"📦 Товар: {name}\n"
+                      f"💰 Цена: {price}₽\n"
+                      f"🎫 Код заказа: {order_code}")
+        context.bot.send_message(admin.id, admin_text)
+    except Exception as e:
+        # Если админ по юзернейму не найден, пробуем отправить по числовому ID
+        try:
+            context.bot.send_message(6383778253, f"Ошибка с юзернеймом, но заказ:\n{admin_text}")
+        except:
+            pass
+    return ConversationHandler.END
 
-    await state.clear()
-    await callback.answer()
+def cancel(update, context):
+    update.message.reply_text("Действие отменено.")
+    return ConversationHandler.END
 
-async def main():
-    await dp.start_polling(bot)
+def main():
+    updater = Updater(TOKEN, use_context=True)
+    dp = updater.dispatcher
+    conv = ConversationHandler(
+        entry_points=[CommandHandler('start', start)],
+        states={
+            WAIT_CITY: [MessageHandler(Filters.text & ~Filters.command, city_handler)],
+            WAIT_CUSTOM_CITY: [MessageHandler(Filters.text & ~Filters.command, custom_city_handler)],
+            WAIT_PRODUCT: [CallbackQueryHandler(product_handler)]
+        },
+        fallbacks=[CommandHandler('cancel', cancel)]
+    )
+    dp.add_handler(conv)
+    updater.start_polling()
+    updater.idle()
 
-if __name__ == "__main__":
-    asyncio.run(main())
+if __name__ == '__main__':
+    main()
