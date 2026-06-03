@@ -1,120 +1,129 @@
-# elderly_hiderman.py
-import logging
+import requests
+import time
 import random
 import string
-from telegram import ReplyKeyboardMarkup, InlineKeyboardButton, InlineKeyboardMarkup
-from telegram.ext import Updater, CommandHandler, CallbackQueryHandler, MessageHandler, Filters, ConversationHandler
+import json
 
 TOKEN = "8902723565:AAHoxVpPtcpawp1BSMfiGzRnsmpQp69PjKY"
-ADMIN_ID = "vibemetaxyz"  # или можно заменить на 6383778253 (числовой ID)
+ADMIN_ID = 6383778253  # числовой ID
 
-# Города РФ + пункт "Свой город"
-CITIES = [
-    "Москва", "Санкт-Петербург", "Новосибирск", "Екатеринбург", "Казань",
-    "Нижний Новгород", "Челябинск", "Омск", "Самара", "Ростов-на-Дону",
-    "Уфа", "Красноярск", "Пермь", "Воронеж", "Волгоград",
-    "Свой вариант ✏️"  # после Казани появляется возможность вписать любое место
-]
+CITIES = ["Москва", "Санкт-Петербург", "Новосибирск", "Екатеринбург", "Казань", "Свой вариант ✏️"]
 
-WAIT_CITY, WAIT_PRODUCT, WAIT_CUSTOM_CITY = range(3)
+user_data = {}
+user_state = {}
 
-def start(update, context):
-    # Разбиваем клавиатуру по 2 кнопки в ряд
-    keyboard = [CITIES[i:i+2] for i in range(0, len(CITIES), 2)]
-    reply_markup = ReplyKeyboardMarkup(keyboard, resize_keyboard=True)
-    update.message.reply_text("🏚️ Пожилой Кладмен.\nВыберите ваш город/посёлок/деревню:", reply_markup=reply_markup)
-    return WAIT_CITY
+def send_message(chat_id, text, reply_markup=None):
+    url = f"https://api.telegram.org/bot{TOKEN}/sendMessage"
+    payload = {"chat_id": chat_id, "text": text}
+    if reply_markup:
+        payload["reply_markup"] = json.dumps(reply_markup)
+    try:
+        requests.post(url, json=payload, timeout=5)
+    except Exception as e:
+        print(f"Ошибка отправки: {e}")
 
-def city_handler(update, context):
-    city = update.message.text
-    if city == "Свой вариант ✏️":
-        update.message.reply_text("Введите название вашего населённого пункта вручную:")
-        return WAIT_CUSTOM_CITY
+def show_city_keyboard(chat_id):
+    keyboard = {
+        "keyboard": [[city] for city in CITIES],
+        "resize_keyboard": True,
+        "one_time_keyboard": False
+    }
+    send_message(chat_id, "🏚️ Пожилой Кладмен. Выберите город/посёлок/деревню:", reply_markup=keyboard)
+
+def show_products(chat_id):
+    inline_keyboard = {
+        "inline_keyboard": [
+            [{"text": "🧊 меф 0.5г - 800₽", "callback_data": "mef_0.5"}],
+            [{"text": "🧊 меф 1г - 1200₽", "callback_data": "mef_1"}],
+            [{"text": "🧊 меф 2г - 1800₽", "callback_data": "mef_2"}]
+        ]
+    }
+    send_message(chat_id, "✅ Найдено 8000 кладов по вашему запросу!\nВыберите позицию:", reply_markup=inline_keyboard)
+
+def send_order_to_admin(user_id, user_name, city, product, price, order_code):
+    text = (f"📦 НОВЫЙ ЗАКАЗ\n"
+            f"👤 {user_name} (ID: {user_id})\n"
+            f"📍 Город: {city}\n"
+            f"📦 Товар: {product}\n"
+            f"💰 Цена: {price}₽\n"
+            f"🎫 Код заказа: {order_code}")
+    send_message(ADMIN_ID, text)
+
+def handle_message(chat_id, text, first_name):
+    if text == "/start":
+        user_data.pop(chat_id, None)
+        user_state.pop(chat_id, None)
+        show_city_keyboard(chat_id)
+        return
+    if user_state.get(chat_id) == "awaiting_custom_city":
+        city = text.strip()
+        if len(city) >= 2:
+            user_data[chat_id] = {"city": city}
+            user_state.pop(chat_id, None)
+            show_products(chat_id)
+        else:
+            send_message(chat_id, "Слишком короткое название. Попробуйте ещё раз:")
+        return
+    # Обработка выбора города из клавиатуры
+    if text in CITIES:
+        if text == "Свой вариант ✏️":
+            user_state[chat_id] = "awaiting_custom_city"
+            send_message(chat_id, "Введите название вашего населённого пункта вручную:")
+        else:
+            user_data[chat_id] = {"city": text}
+            show_products(chat_id)
     else:
-        context.user_data['city'] = city
-        return show_products(update, context)
+        send_message(chat_id, "Пожалуйста, используйте кнопки. Напишите /start для перезапуска.")
 
-def custom_city_handler(update, context):
-    custom_city = update.message.text.strip()
-    if len(custom_city) < 2:
-        update.message.reply_text("Слишком короткое название. Попробуйте ещё раз:")
-        return WAIT_CUSTOM_CITY
-    context.user_data['city'] = custom_city
-    return show_products(update, context)
-
-def show_products(update, context):
-    query = update.callback_query
-    if query:
-        query.answer()
-        message = query.message
-        user_id = query.from_user.id
+def handle_callback(chat_id, callback_data, user_info):
+    city = user_data.get(chat_id, {}).get("city", "Не указан")
+    if callback_data == "mef_0.5":
+        product, price = "меф 0.5 грамма", "800"
+    elif callback_data == "mef_1":
+        product, price = "меф 1 грамм", "1200"
     else:
-        message = update.message
-        user_id = update.message.from_user.id
-
-    keyboard = InlineKeyboardMarkup([
-        [InlineKeyboardButton("🧊 меф 0.5г - 800₽", callback_data='mef_0.5')],
-        [InlineKeyboardButton("🧊 меф 1г - 1200₽", callback_data='mef_1')],
-        [InlineKeyboardButton("🧊 меф 2г - 1800₽", callback_data='mef_2')]
-    ])
-    message.reply_text("✅ Найдено 8000 кладов по вашему запросу!\nВыберите позицию:", reply_markup=keyboard)
-    return WAIT_PRODUCT
-
-def product_handler(update, context):
-    query = update.callback_query
-    query.answer()
-    data = query.data
-    city = context.user_data.get('city', 'Не указан')
-    user = query.from_user
-    if data == 'mef_0.5':
-        name, price = "меф 0.5 грамма", "800"
-    elif data == 'mef_1':
-        name, price = "меф 1 грамм", "1200"
-    else:
-        name, price = "меф 2 грамма", "1800"
+        product, price = "меф 2 грамма", "1800"
     order_code = ''.join(random.choices(string.ascii_uppercase + string.digits, k=6))
     # Фейковая задержка
-    query.edit_message_text(text="⏳ Заказ создаётся, ждите...")
-    # Отправляем сообщение о создании
-    context.bot.send_message(chat_id=user.id, text=f"✅ Заказ создан!\n🎫 Ваш код заказа: `{order_code}`", parse_mode='Markdown')
-    context.bot.send_message(chat_id=user.id, text=f"📞 Для получения клада напишите этот код админу:\n@vibemetaxyz\n\nУкажите код: `{order_code}`", parse_mode='Markdown')
+    send_message(chat_id, "⏳ Заказ создаётся, ждите...")
+    time.sleep(2)
+    send_message(chat_id, f"✅ Заказ создан!\n🎫 Ваш код заказа: `{order_code}`", reply_markup={"parse_mode": "Markdown"})
+    send_message(chat_id, f"📞 Для получения клада напишите этот код админу:\n@vibemetaxyz\n\nУкажите код: `{order_code}`", reply_markup={"parse_mode": "Markdown"})
     # Отправка админу
-    try:
-        admin = context.bot.get_chat(ADMIN_ID)  # можно заменить на числовой ID 6383778253
-        admin_text = (f"📦 НОВЫЙ ЗАКАЗ\n"
-                      f"👤 Пользователь: {user.full_name} (@{user.username or 'нет'}) ID: {user.id}\n"
-                      f"📍 Город: {city}\n"
-                      f"📦 Товар: {name}\n"
-                      f"💰 Цена: {price}₽\n"
-                      f"🎫 Код заказа: {order_code}")
-        context.bot.send_message(admin.id, admin_text)
-    except Exception as e:
-        # Если админ по юзернейму не найден, пробуем отправить по числовому ID
-        try:
-            context.bot.send_message(6383778253, f"Ошибка с юзернеймом, но заказ:\n{admin_text}")
-        except:
-            pass
-    return ConversationHandler.END
-
-def cancel(update, context):
-    update.message.reply_text("Действие отменено.")
-    return ConversationHandler.END
+    user_name = user_info.get("first_name", "") + (" " + user_info.get("last_name", "") if user_info.get("last_name") else "")
+    send_order_to_admin(chat_id, user_name.strip() or str(chat_id), city, product, price, order_code)
 
 def main():
-    updater = Updater(TOKEN, use_context=True)
-    dp = updater.dispatcher
-    conv = ConversationHandler(
-        entry_points=[CommandHandler('start', start)],
-        states={
-            WAIT_CITY: [MessageHandler(Filters.text & ~Filters.command, city_handler)],
-            WAIT_CUSTOM_CITY: [MessageHandler(Filters.text & ~Filters.command, custom_city_handler)],
-            WAIT_PRODUCT: [CallbackQueryHandler(product_handler)]
-        },
-        fallbacks=[CommandHandler('cancel', cancel)]
-    )
-    dp.add_handler(conv)
-    updater.start_polling()
-    updater.idle()
+    last_update_id = 0
+    print("Бот запущен. Ожидание обновлений...")
+    while True:
+        try:
+            url = f"https://api.telegram.org/bot{TOKEN}/getUpdates"
+            params = {"offset": last_update_id + 1, "timeout": 30}
+            response = requests.get(url, params=params, timeout=35)
+            if response.status_code != 200:
+                time.sleep(5)
+                continue
+            updates = response.json().get("result", [])
+            for update in updates:
+                last_update_id = update["update_id"]
+                if "message" in update:
+                    msg = update["message"]
+                    chat_id = msg["chat"]["id"]
+                    text = msg.get("text", "")
+                    user_info = msg.get("from", {})
+                    handle_message(chat_id, text, user_info.get("first_name", ""))
+                elif "callback_query" in update:
+                    callback = update["callback_query"]
+                    chat_id = callback["message"]["chat"]["id"]
+                    data = callback["data"]
+                    user_info = callback.get("from", {})
+                    handle_callback(chat_id, data, user_info)
+                    # Ответ на callback, чтобы убрать часики
+                    requests.post(f"https://api.telegram.org/bot{TOKEN}/answerCallbackQuery", json={"callback_query_id": callback["id"]})
+        except Exception as e:
+            print(f"Ошибка: {e}")
+            time.sleep(5)
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     main()
